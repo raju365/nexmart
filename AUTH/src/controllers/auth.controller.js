@@ -27,6 +27,7 @@ async function registerUser(req, res) {
       email,
       password: hash,
       fullName: { firstName, lastName },
+      role: role || "user", // default role is user
     });
     const token = jwt.sign(
       {
