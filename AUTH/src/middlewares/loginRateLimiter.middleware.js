@@ -23,7 +23,7 @@ const loginRateLimiter = async (req, res, next) => {
       });
     }
 
-    // response bhejne ke baad result dekh ke counter update karo
+
     res.on("finish", async () => {
       try {
         if (res.statusCode === 401) {

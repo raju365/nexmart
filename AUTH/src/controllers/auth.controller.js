@@ -10,6 +10,7 @@ async function registerUser(req, res) {
       email,
       password,
       fullName: { firstName, lastName },
+      role,
     } = req.body;
 
     const isUserAlreadyExists = await userModel.findOne({
