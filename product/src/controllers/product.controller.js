@@ -22,7 +22,19 @@ const createProduct = async (req, res) => {
   let uploadedImages = [];
 
   try {
-    const { title, description, category, price, stock, variants } = req.body;
+    const { title, description, category, stock, variants } = req.body;
+
+    // Handle nested price fields from Postman form-data
+    const price = {
+      amount: req.body.price?.amount ?? req.body["price.amount"],
+      currency: req.body.price?.currency ?? req.body["price.currency"] ?? "INR",
+    };
+
+    if (price.amount === undefined || price.amount === "") {
+      return res.status(400).json({
+        message: "Price amount is required",
+      });
+    }
 
     // 1. images ImageKit pe upload (validation pass ho chuki hai)
     const files = req.files || [];
@@ -96,8 +108,10 @@ const listProducts = async (req, res) => {
     if (category) filter.category = String(category).trim().toLowerCase();
     if (minPrice !== undefined || maxPrice !== undefined) {
       filter["price.amount"] = {};
-      if (minPrice !== undefined) filter["price.amount"].$gte = Number(minPrice);
-      if (maxPrice !== undefined) filter["price.amount"].$lte = Number(maxPrice);
+      if (minPrice !== undefined)
+        filter["price.amount"].$gte = Number(minPrice);
+      if (maxPrice !== undefined)
+        filter["price.amount"].$lte = Number(maxPrice);
     }
 
     const sort = SORTS[req.query.sort] || SORTS.newest;
