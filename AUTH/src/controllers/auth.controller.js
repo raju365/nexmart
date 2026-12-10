@@ -3,14 +3,13 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const redis = require("../db/redis");
 
-async function registerUser(req, res) {
+const makeRegisterHandler = (role) => async (req, res) => {
   try {
     const {
       username,
       email,
       password,
       fullName: { firstName, lastName },
-      role,
     } = req.body;
 
     const isUserAlreadyExists = await userModel.findOne({
@@ -21,14 +20,16 @@ async function registerUser(req, res) {
         message: "User or email already exists",
       });
     }
+
     const hash = await bcrypt.hash(password, 10);
     const user = await userModel.create({
       username,
       email,
       password: hash,
       fullName: { firstName, lastName },
-      role: role || "user", // default role is user
+      role, // body se nahi, sirf handler se aata hai
     });
+
     const token = jwt.sign(
       {
         id: user._id,
@@ -39,13 +40,19 @@ async function registerUser(req, res) {
       process.env.JWT_SECRET,
       { expiresIn: "1d" },
     );
+
     res.cookie("token", token, {
       httpOnly: true,
-      secure: true,
-      maxAge: 24 * 60 * 60 * 1000, // 1day
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      maxAge: 24 * 60 * 60 * 1000,
     });
-    res.status(201).json({
-      message: "User registered successfully",
+
+    return res.status(201).json({
+      message:
+        role === "seller"
+          ? "Seller registered successfully"
+          : "User registered successfully",
       user: {
         id: user._id,
         username: user.username,
@@ -56,10 +63,14 @@ async function registerUser(req, res) {
       },
     });
   } catch (err) {
-    console.log("error in registerUer:", err);
-    res.status(500).json({ message: "Internal server error" });
+    console.error(`error in register (${role}):`, err);
+    return res.status(500).json({ message: "Internal server error" });
   }
-}
+};
+
+const registerUser = makeRegisterHandler("user");
+const registerSeller = makeRegisterHandler("seller");
+
 async function loginUser(req, res) {
   try {
     const { username, email, password } = req.body;
@@ -160,4 +171,4 @@ const getCurrentUser = async (req, res) => {
     return res.status(500).json({ message: "Internal server error" });
   }
 };
-module.exports = { registerUser, loginUser, logoutUser, getCurrentUser };
+module.exports = { registerUser, registerSeller, loginUser, logoutUser, getCurrentUser };

@@ -16,15 +16,24 @@ router.post(
   authController.registerUser,
 );
 router.post(
+  "/register-seller",
+  validators.registerUserValidations,
+  authController.registerSeller,
+);
+router.post(
   "/login",
   validators.loginUserValidations,
-   loginRateLimiter,
+  loginRateLimiter,
   authController.loginUser,
 );
 router.get("/me", authMiddleware, authController.getCurrentUser);
 router.post("/logout", authController.logoutUser);
 
-router.get("/users/me/addresses", authMiddleware, addressController.getAddresses);
+router.get(
+  "/users/me/addresses",
+  authMiddleware,
+  addressController.getAddresses,
+);
 
 router.post(
   "/users/me/addresses",

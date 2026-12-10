@@ -1,6 +1,7 @@
 const bcrypt = require("bcryptjs");
 const request = require("supertest");
 const { connect, disconnect } = require("./setup/db");
+const jwt = require("jsonwebtoken");
 
 jest.mock("../src/db/redis", () => ({
   get: jest.fn().mockResolvedValue(null),
@@ -79,5 +80,88 @@ describe("POST /api/auth/register", () => {
 
     expect(response.status).toBe(409);
     expect(await userModel.countDocuments()).toBe(1);
+  });
+});
+describe("POST /api/auth/register-seller", () => {
+  const sellerRegistration = {
+    username: "test-seller",
+    email: "seller@example.com",
+    password: "secure-password",
+    fullName: {
+      firstName: "Test",
+      lastName: "Seller",
+    },
+  };
+
+  const tokenFrom = (res) =>
+    res.headers["set-cookie"][0].split(";")[0].replace("token=", "");
+
+  it("creates a seller and puts the seller role in the token", async () => {
+    const res = await request(app)
+      .post("/api/auth/register-seller")
+      .send(sellerRegistration);
+
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({
+      message: "Seller registered successfully",
+      user: {
+        username: sellerRegistration.username,
+        email: sellerRegistration.email,
+        role: "seller",
+      },
+    });
+    expect(res.body.user.password).toBeUndefined();
+
+    const decoded = jwt.decode(tokenFrom(res));
+    expect(decoded.role).toBe("seller");
+    expect(decoded.username).toBe("test-seller");
+
+    const saved = await userModel.findOne({ email: sellerRegistration.email });
+    expect(saved.role).toBe("seller");
+  });
+
+  it("lets the new seller call /me right away", async () => {
+    const res = await request(app)
+      .post("/api/auth/register-seller")
+      .send(sellerRegistration);
+
+    const me = await request(app)
+      .get("/api/auth/me")
+      .set("Cookie", res.headers["set-cookie"]);
+
+    expect(me.status).toBe(200);
+    expect(me.body.user.role).toBe("seller");
+  });
+
+  it("does not let /register create a seller through the body", async () => {
+    const res = await request(app)
+      .post("/api/auth/register")
+      .send({ ...sellerRegistration, role: "seller" });
+
+    expect(res.status).toBe(201);
+    expect(res.body.user.role).toBe("user");
+
+    const saved = await userModel.findOne({ email: sellerRegistration.email });
+    expect(saved.role).toBe("user");
+  });
+
+  it("rejects an email that is already registered as a normal user", async () => {
+    await request(app).post("/api/auth/register").send(sellerRegistration);
+
+    const res = await request(app)
+      .post("/api/auth/register-seller")
+      .send({ ...sellerRegistration, username: "another-seller" });
+
+    expect(res.status).toBe(409);
+    expect(await userModel.countDocuments()).toBe(1);
+  });
+
+  it("rejects incomplete registration details", async () => {
+    const res = await request(app)
+      .post("/api/auth/register-seller")
+      .send({ ...sellerRegistration, fullName: { firstName: "Test" } });
+
+    expect(res.status).toBe(400);
+    expect(await userModel.countDocuments()).toBe(0);
   });
 });
