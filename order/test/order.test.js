@@ -19,7 +19,6 @@ jest.mock("../src/services/payment.service", () => ({
   refund: jest.fn(),
 }));
 
-
 process.env.JWT_SECRET = "test-secret-key";
 process.env.INTERNAL_API_KEY = "test-internal-key";
 process.env.TAX_RATE = "0.18";
@@ -327,10 +326,7 @@ describe("POST /api/orders", () => {
 
   it("totals several lines", async () => {
     cartService.getCart.mockResolvedValue({
-      items: [
-        cartItem(MOUSE, "MOUSE-BLK", 2),
-        cartItem(SHIRT, "SHIRT-M", 1),
-      ],
+      items: [cartItem(MOUSE, "MOUSE-BLK", 2), cartItem(SHIRT, "SHIRT-M", 1)],
       totals: { INR: 2098 },
       itemCount: 3,
     });
@@ -479,9 +475,10 @@ describe("POST /api/orders", () => {
     const res = await placeOrder();
 
     expect(res.status).toBe(500);
-    expect(productService.releaseStock).toHaveBeenCalledWith([
-      { productId: MOUSE, variantSku: "MOUSE-BLK", quantity: 2 },
-    ]);
+    expect(productService.releaseStock).toHaveBeenCalledWith(
+      [{ productId: MOUSE, variantSku: "MOUSE-BLK", quantity: 2 }],
+      expect.any(String),
+    );
     expect(cartService.clearCart).not.toHaveBeenCalled();
 
     createSpy.mockRestore();
@@ -529,7 +526,10 @@ describe("POST /api/orders", () => {
   });
 
   it("forbids a seller", async () => {
-    const res = await placeOrder({ addressId: ADDRESS_ID }, cookieFor("seller"));
+    const res = await placeOrder(
+      { addressId: ADDRESS_ID },
+      cookieFor("seller"),
+    );
 
     expect(res.status).toBe(403);
     expect(cartService.getCart).not.toHaveBeenCalled();
@@ -748,7 +748,12 @@ describe("GET /api/orders/seller", () => {
       .set("Cookie", sellerCookie());
 
     expect(res.body.orders).toHaveLength(2);
-    expect(res.body).toMatchObject({ page: 2, limit: 2, total: 5, totalPages: 3 });
+    expect(res.body).toMatchObject({
+      page: 2,
+      limit: 2,
+      total: 5,
+      totalPages: 3,
+    });
   });
 
   it("rejects an invalid query", async () => {
@@ -808,13 +813,18 @@ describe("POST /api/orders/:id/address", () => {
   });
 
   it("returns 409 once the order is paid", async () => {
-    const order = await seedOrder(USER, { status: "paid", payment: paidPayment });
+    const order = await seedOrder(USER, {
+      status: "paid",
+      payment: paidPayment,
+    });
 
     const res = await setAddress(order._id, { addressId: SECOND_ADDRESS_ID });
 
     expect(res.status).toBe(409);
     expect(res.body.message).toBe("Address can only be changed before payment");
-    expect((await Order.findById(order._id)).shippingAddress.city).toBe("Bhopal");
+    expect((await Order.findById(order._id)).shippingAddress.city).toBe(
+      "Bhopal",
+    );
   });
 
   it("returns 404 for an address that is not in the user's list", async () => {
@@ -883,18 +893,25 @@ describe("POST /api/orders/:id/cancel", () => {
     expect(res.body.order.stockReleased).toBe(true);
     expect(res.body.order.payment.status).toBe("unpaid");
     expect(res.body.order.timeline.at(-1).status).toBe("cancelled");
-    expect(productService.releaseStock).toHaveBeenCalledWith([
-      { productId: MOUSE, variantSku: "MOUSE-BLK", quantity: 2 },
-    ]);
+    expect(productService.releaseStock).toHaveBeenCalledWith(
+      [{ productId: MOUSE, variantSku: "MOUSE-BLK", quantity: 2 }],
+      order._id.toString(),
+    );
     expect(paymentService.refund).not.toHaveBeenCalled();
     expect(emitSpy).toHaveBeenCalledWith(
       "order.cancelled",
-      expect.objectContaining({ orderId: order._id.toString(), refunded: false }),
+      expect.objectContaining({
+        orderId: order._id.toString(),
+        refunded: false,
+      }),
     );
   });
 
   it("cancels a paid order, refunds it and releases its stock", async () => {
-    const order = await seedOrder(USER, { status: "paid", payment: paidPayment });
+    const order = await seedOrder(USER, {
+      status: "paid",
+      payment: paidPayment,
+    });
 
     const res = await cancel(order._id);
 
@@ -914,7 +931,10 @@ describe("POST /api/orders/:id/cancel", () => {
   it("keeps the order cancelled and marks the refund pending when the refund fails", async () => {
     jest.spyOn(console, "error").mockImplementation(() => {});
     paymentService.refund.mockRejectedValue(new Error("razorpay down"));
-    const order = await seedOrder(USER, { status: "paid", payment: paidPayment });
+    const order = await seedOrder(USER, {
+      status: "paid",
+      payment: paidPayment,
+    });
 
     const res = await cancel(order._id);
 
@@ -937,12 +957,17 @@ describe("POST /api/orders/:id/cancel", () => {
     const again = await cancel(order._id);
 
     expect(again.status).toBe(409);
-    expect(again.body.message).toBe("Only pending or paid orders can be cancelled");
+    expect(again.body.message).toBe(
+      "Only pending or paid orders can be cancelled",
+    );
     expect(productService.releaseStock).not.toHaveBeenCalled();
   });
 
   it("returns 409 for an order that is already shipped", async () => {
-    const order = await seedOrder(USER, { status: "shipped", payment: paidPayment });
+    const order = await seedOrder(USER, {
+      status: "shipped",
+      payment: paidPayment,
+    });
 
     const res = await cancel(order._id);
 

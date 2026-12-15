@@ -21,10 +21,14 @@ const reserveStock = async (lines) => {
 };
 
 // Release product stock
-const releaseStock = async (lines) => {
+const releaseStock = async (lines, referenceId) => {
+  if (!referenceId) {
+    throw new Error("referenceId is required to release stock");
+  }
+
   const response = await client.post(
     "/api/products/internal/release-stock",
-    { lines },
+    { lines, referenceId },
     {
       headers: {
         "x-internal-key": process.env.INTERNAL_API_KEY,

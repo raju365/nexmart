@@ -5,7 +5,7 @@ const productService = require("../services/product.service");
 const paymentService = require("../services/payment.service");
 const { publish } = require("../events/events");
 const { calculatePricing, round2 } = require("../utils/pricing");
-
+const crypto = require("crypto");
 const CANCELLABLE = ["pending", "paid"];
 
 const getToken = (req) =>
@@ -30,9 +30,9 @@ const toStockLines = (items) =>
     quantity: item.quantity,
   }));
 
-const releaseQuietly = async (lines) => {
+const releaseQuietly = async (lines, referenceId) => {
   try {
-    await productService.releaseStock(lines);
+    await productService.releaseStock(lines, referenceId);
   } catch (err) {
     console.error("Stock release failed:", err.message);
   }
@@ -43,7 +43,7 @@ const createOrder = async (req, res) => {
   const token = getToken(req);
   let reservedLines = null;
   let orderSaved = false;
-
+  const releaseReferenceId = crypto.randomUUID();
   try {
     // 1. cart
     let cart;
@@ -73,7 +73,8 @@ const createOrder = async (req, res) => {
 
     if (Object.keys(cart.totals || {}).length > 1) {
       return res.status(400).json({
-        message: "Cart has items in different currencies. Order them separately.",
+        message:
+          "Cart has items in different currencies. Order them separately.",
       });
     }
 
@@ -128,7 +129,7 @@ const createOrder = async (req, res) => {
     // 4. order banao (price product service ka, cart ka nahi)
     const currencies = new Set(reservedItems.map((i) => i.price.currency));
     if (currencies.size > 1) {
-      await releaseQuietly(lines);
+      await releaseQuietly(lines, releaseReferenceId);
       reservedLines = null;
       return res.status(400).json({
         message: "Items have different currencies. Order them separately.",
@@ -183,7 +184,7 @@ const createOrder = async (req, res) => {
 
     // order save nahi hua to reserve kiya hua stock wapas
     if (reservedLines && !orderSaved) {
-      await releaseQuietly(reservedLines);
+      await releaseQuietly(reservedLines, releaseReferenceId);
     }
 
     return res.status(500).json({ message: "Internal server error" });
@@ -334,7 +335,9 @@ const setAddress = async (req, res) => {
       { _id: req.params.id, user: req.user.id, status: "pending" },
       {
         $set: { shippingAddress: snapshotAddress(address) },
-        $push: { timeline: entry("address_updated", "Delivery address updated") },
+        $push: {
+          timeline: entry("address_updated", "Delivery address updated"),
+        },
       },
       { returnDocument: "after" },
     );
@@ -345,9 +348,7 @@ const setAddress = async (req, res) => {
         .json({ message: "Address can only be changed before payment" });
     }
 
-    return res
-      .status(200)
-      .json({ message: "Delivery address updated", order });
+    return res.status(200).json({ message: "Delivery address updated", order });
   } catch (error) {
     console.error("Set address error:", error);
     return res.status(500).json({ message: "Internal server error" });
@@ -385,7 +386,9 @@ const cancelOrder = async (req, res) => {
         $push: {
           timeline: entry(
             "cancelled",
-            wasPaid ? "Cancelled by buyer, refund initiated" : "Cancelled by buyer",
+            wasPaid
+              ? "Cancelled by buyer, refund initiated"
+              : "Cancelled by buyer",
           ),
         },
       },
@@ -422,7 +425,10 @@ const cancelOrder = async (req, res) => {
 
     // stock wapas
     try {
-      await productService.releaseStock(toStockLines(order.items));
+      await productService.releaseStock(
+        toStockLines(order.items),
+        order._id.toString(),
+      );
       order.stockReleased = true;
       await order.save();
     } catch (err) {
@@ -511,7 +517,10 @@ const markPaidInternal = async (req, res) => {
     }
 
     // Payment service retry kare to bhi safe (idempotent)
-    if (existing.status === "paid" && existing.payment.paymentId === paymentId) {
+    if (
+      existing.status === "paid" &&
+      existing.payment.paymentId === paymentId
+    ) {
       return res
         .status(200)
         .json({ message: "Payment already recorded", order: existing });
