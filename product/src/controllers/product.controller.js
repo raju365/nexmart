@@ -6,6 +6,7 @@ const cache = require("../utils/cache");
 const { uploadImage, deleteImages } = require("../services/imagekit.service");
 
 const LOW_STOCK_LIMIT = 5;
+const OBJECT_ID = /^[a-f\d]{24}$/i;
 
 const productKey = (id) => `product:${id}`;
 const sellerKey = (id) => `seller:products:${id}`;
@@ -17,6 +18,51 @@ const SORTS = {
   price_asc: { "price.amount": 1, _id: 1 },
   price_desc: { "price.amount": -1, _id: 1 },
 };
+
+const httpError = (statusCode, message, extra = {}) =>
+  Object.assign(new Error(message), { statusCode, extra });
+
+// Order service { items } bhejti hai; purane tests { lines } bhejte hain, dono chalenge
+const parseLines = (body) => {
+  const raw = body?.items ?? body?.lines;
+
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw httpError(400, "Order lines are required");
+  }
+
+  return raw.map((line) => {
+    const { productId, variantSku, quantity } = line ?? {};
+
+    if (
+      !OBJECT_ID.test(String(productId)) ||
+      typeof variantSku !== "string" ||
+      !variantSku.trim() ||
+      !Number.isInteger(quantity) ||
+      quantity < 1
+    ) {
+      throw httpError(400, "Invalid order line");
+    }
+
+    return { productId: String(productId), variantSku, quantity };
+  });
+};
+
+const invalidateCaches = async (products) => {
+  if (products.length === 0) return;
+  await cache.del(
+    ...products.flatMap((p) => [productKey(p._id), sellerKey(p.seller)]),
+  );
+};
+
+const restoreStock = (lines) =>
+  Promise.all(
+    lines.map(({ productId, variantSku, quantity }) =>
+      productModel.updateOne(
+        { _id: productId, "variants.sku": variantSku },
+        { $inc: { "variants.$.stock": quantity } },
+      ),
+    ),
+  );
 
 const createProduct = async (req, res) => {
   let uploadedImages = [];
@@ -280,33 +326,18 @@ const deleteProduct = async (req, res) => {
     return res.status(500).json({ message: "Internal server error" });
   }
 };
+
 // Reserve stock for Order Service
 const reserveStock = async (req, res) => {
-  const reservedItems = [];
+  const reservedLines = [];
+  const touched = [];
 
   try {
-    const { lines } = req.body;
-
-    if (!Array.isArray(lines) || lines.length === 0) {
-      return res.status(400).json({
-        message: "Order lines are required",
-      });
-    }
+    const lines = parseLines(req.body);
+    const items = [];
 
     for (const line of lines) {
       const { productId, variantSku, quantity } = line;
-
-      if (
-        !mongoose.isValidObjectId(productId) ||
-        typeof variantSku !== "string" ||
-        !variantSku.trim() ||
-        !Number.isInteger(quantity) ||
-        quantity < 1
-      ) {
-        throw Object.assign(new Error("Invalid order line"), {
-          statusCode: 400,
-        });
-      }
 
       // Atomically reserve stock to prevent overselling
       const product = await productModel.findOneAndUpdate(
@@ -314,141 +345,134 @@ const reserveStock = async (req, res) => {
           _id: productId,
           status: "active",
           variants: {
-            $elemMatch: {
-              sku: variantSku,
-              stock: { $gte: quantity },
-            },
+            $elemMatch: { sku: variantSku, stock: { $gte: quantity } },
           },
         },
-        {
-          $inc: { "variants.$.stock": -quantity },
-        },
+        { $inc: { "variants.$.stock": -quantity } },
         { returnDocument: "after" },
       );
 
       if (!product) {
-        const existingProduct = await productModel.findById(productId);
+        const existing = await productModel.findById(productId);
 
-        if (!existingProduct || existingProduct.status !== "active") {
-          throw Object.assign(new Error("Product not available"), {
-            statusCode: 404,
-          });
+        if (!existing || existing.status !== "active") {
+          throw httpError(404, "Product not available", { productId });
         }
 
-        const variant = existingProduct.variants.find(
+        const existingVariant = existing.variants.find(
           (v) => v.sku === variantSku,
         );
 
-        if (!variant) {
-          throw Object.assign(new Error("Product variant not found"), {
-            statusCode: 404,
+        if (!existingVariant) {
+          throw httpError(404, "Product variant not found", {
+            productId,
+            variantSku,
           });
         }
 
-        throw Object.assign(new Error("Insufficient stock"), {
-          statusCode: 409,
+        throw httpError(409, "Insufficient stock", {
+          productId,
+          variantSku,
+          available: existingVariant.stock,
         });
       }
 
-      const variant = product.variants.find(
-        (v) => v.sku === variantSku,
-      );
+      reservedLines.push(line);
+      touched.push(product);
 
-      reservedItems.push({
+      const variant = product.variants.find((v) => v.sku === variantSku);
+
+      items.push({
         productId: product._id.toString(),
         variantSku: variant.sku,
         variantTitle: variant.title,
         title: product.title,
-        image: product.images?.[0] || null,
+        // Order model me image ek URL string hai, object nahi
+        image:
+          product.images?.[0]?.thumbnailUrl || product.images?.[0]?.url || null,
         quantity,
-        price: product.price,
+        price: {
+          amount: product.price.amount,
+          currency: product.price.currency,
+        },
         seller: product.seller.toString(),
       });
-
-      // Invalidate product and seller cache
-      await cache.del(
-        productKey(product._id),
-        sellerKey(product.seller),
-      );
     }
+
+    await invalidateCaches(touched);
 
     return res.status(200).json({
       message: "Stock reserved successfully",
-      items: reservedItems,
+      items,
     });
   } catch (err) {
-    console.error("Error in reserveStock:", err);
+    // 400/404/409 client ki galti hai, sirf asli errors log karo
+    if (!err.statusCode || err.statusCode >= 500) {
+      console.error("Error in reserveStock:", err);
+    }
 
-    // If any line fails, release previously reserved stock
-    for (const item of reservedItems) {
-      try {
-        await productModel.findOneAndUpdate(
-          {
-            _id: item.productId,
-            "variants.sku": item.variantSku,
-          },
-          {
-            $inc: {
-              "variants.$.stock": item.quantity,
-            },
-          },
-          { returnDocument: "after" },
-        );
-      } catch (rollbackError) {
-        console.error("Stock rollback failed:", rollbackError);
-      }
+    // koi line fail hui to pehle reserve ki hui lines wapas
+    try {
+      await restoreStock(reservedLines);
+      await invalidateCaches(touched);
+    } catch (rollbackError) {
+      console.error("Stock rollback failed:", rollbackError);
     }
 
     const statusCode = err.statusCode || 500;
 
     return res.status(statusCode).json({
-      message:
-        statusCode === 500
-          ? "Internal server error"
-          : err.message,
+      message: statusCode === 500 ? "Internal server error" : err.message,
+      ...(err.extra || {}),
     });
   }
 };
 
-
+// Release stock for cancelled/failed orders
 // Release stock for cancelled/failed orders
 const releaseStock = async (req, res) => {
   try {
-    const { lines } = req.body;
+    const lines = parseLines(req.body);
+    const { referenceId } = req.body;
 
-    if (!Array.isArray(lines) || lines.length === 0) {
+    if (typeof referenceId !== "string" || !referenceId.trim()) {
       return res.status(400).json({
-        message: "Order lines are required",
+        message: "Valid referenceId is required",
       });
     }
 
+    // Step 1: Aggregate duplicate product/variant lines
+    const aggregatedLines = new Map();
+
     for (const line of lines) {
       const { productId, variantSku, quantity } = line;
+      const key = `${productId}:${variantSku}`;
 
-      if (
-        !mongoose.isValidObjectId(productId) ||
-        typeof variantSku !== "string" ||
-        !variantSku.trim() ||
-        !Number.isInteger(quantity) ||
-        quantity < 1
-      ) {
-        return res.status(400).json({
-          message: "Invalid order line",
+      const existing = aggregatedLines.get(key);
+
+      if (existing) {
+        existing.quantity += quantity;
+      } else {
+        aggregatedLines.set(key, {
+          productId,
+          variantSku,
+          quantity,
         });
       }
+    }
 
-      const product = await productModel.findOneAndUpdate(
-        {
-          _id: productId,
-          "variants.sku": variantSku,
-        },
-        {
-          $inc: {
-            "variants.$.stock": quantity,
-          },
-        },
-        { returnDocument: "after" },
-      );
+    const preparedLines = [];
+    let duplicateCount = 0;
+
+    // Step 2: Validate ALL products and variants first.
+    // No stock will be updated in this phase.
+    for (const line of aggregatedLines.values()) {
+      const { productId, variantSku } = line;
+
+      const product = await productModel.findOne({
+        _id: productId,
+        "variants.sku": variantSku,
+      });
 
       if (!product) {
         return res.status(404).json({
@@ -458,23 +482,103 @@ const releaseStock = async (req, res) => {
         });
       }
 
-      await cache.del(
-        productKey(product._id),
-        sellerKey(product.seller),
-      );
+      const variant = product.variants.find((item) => item.sku === variantSku);
+
+      if (variant.releasedReferences.includes(referenceId)) {
+        duplicateCount++;
+        continue;
+      }
+
+      preparedLines.push(line);
     }
+
+    // Step 3: All lines validated.
+    // Now release stock with atomic updates.
+    const touched = [];
+    let releasedCount = 0;
+
+    for (const line of preparedLines) {
+      const { productId, variantSku, quantity } = line;
+
+      const product = await productModel.findOneAndUpdate(
+        {
+          _id: productId,
+          variants: {
+            $elemMatch: {
+              sku: variantSku,
+              releasedReferences: {
+                $ne: referenceId,
+              },
+            },
+          },
+        },
+        {
+          $inc: {
+            "variants.$.stock": quantity,
+          },
+          $addToSet: {
+            "variants.$.releasedReferences": referenceId,
+          },
+        },
+        {
+          returnDocument: "after",
+        },
+      );
+
+      if (!product) {
+        // Another request may have released this reference meanwhile.
+        const latest = await productModel.findOne({
+          _id: productId,
+          "variants.sku": variantSku,
+        });
+
+        if (!latest) {
+          return res.status(404).json({
+            message: "Product or variant not found",
+            productId,
+            variantSku,
+          });
+        }
+
+        const latestVariant = latest.variants.find(
+          (item) => item.sku === variantSku,
+        );
+
+        if (latestVariant.releasedReferences.includes(referenceId)) {
+          duplicateCount++;
+          continue;
+        }
+
+        throw new Error("Stock release could not be completed");
+      }
+
+      releasedCount++;
+      touched.push(product);
+    }
+
+    // Step 4: Invalidate cache after successful updates.
+    await invalidateCaches(touched);
 
     return res.status(200).json({
       message: "Stock released successfully",
+      releasedCount,
+      duplicateCount,
     });
   } catch (err) {
-    console.error("Error in releaseStock:", err);
+    if (!err.statusCode || err.statusCode >= 500) {
+      console.error("Error in releaseStock:", err);
+    }
 
-    return res.status(500).json({
-      message: "Internal server error",
+    return res.status(err.statusCode || 500).json({
+      message:
+        err.statusCode && err.statusCode < 500
+          ? err.message
+          : "Internal server error",
+      ...(err.extra || {}),
     });
   }
 };
+
 module.exports = {
   createProduct,
   listProducts,

@@ -807,7 +807,6 @@ describe("POST /api/products/internal/reserve-stock", () => {
   });
 });
 
-
 describe("POST /api/products/internal/release-stock", () => {
   it("releases reserved stock successfully", async () => {
     const product = await seed(newId(), {
@@ -818,6 +817,7 @@ describe("POST /api/products/internal/release-stock", () => {
       .post(`${BASE}/internal/release-stock`)
       .set("x-internal-key", process.env.INTERNAL_API_KEY)
       .send({
+        referenceId: "TEST-RELEASE-001",
         lines: [
           {
             productId: product._id.toString(),
@@ -834,6 +834,48 @@ describe("POST /api/products/internal/release-stock", () => {
     expect(updated.variants[0].stock).toBe(13);
   });
 
+  it("does not release stock twice for the same referenceId", async () => {
+    const product = await seed(newId(), {
+      variants: [
+        {
+          sku: "IDEMPOTENT-SKU",
+          stock: 10,
+        },
+      ],
+    });
+
+    const payload = {
+      referenceId: "ORDER-IDEMPOTENCY-001",
+      lines: [
+        {
+          productId: product._id.toString(),
+          variantSku: "IDEMPOTENT-SKU",
+          quantity: 3,
+        },
+      ],
+    };
+
+    const firstResponse = await request(app)
+      .post(`${BASE}/internal/release-stock`)
+      .set("x-internal-key", process.env.INTERNAL_API_KEY)
+      .send(payload);
+
+    const secondResponse = await request(app)
+      .post(`${BASE}/internal/release-stock`)
+      .set("x-internal-key", process.env.INTERNAL_API_KEY)
+      .send(payload);
+
+    expect(firstResponse.status).toBe(200);
+    expect(firstResponse.body.releasedCount).toBe(1);
+
+    expect(secondResponse.status).toBe(200);
+    expect(secondResponse.body.releasedCount).toBe(0);
+    expect(secondResponse.body.duplicateCount).toBe(1);
+
+    const updated = await productModel.findById(product._id);
+
+    expect(updated.variants[0].stock).toBe(13);
+  });
   it("rejects missing internal key", async () => {
     const res = await request(app)
       .post(`${BASE}/internal/release-stock`)
@@ -849,10 +891,11 @@ describe("POST /api/products/internal/release-stock", () => {
       .post(`${BASE}/internal/release-stock`)
       .set("x-internal-key", process.env.INTERNAL_API_KEY)
       .send({
+        referenceId: "TEST-ORDER-001",
         lines: [
           {
             productId: product._id.toString(),
-            variantSku: "SKU-T1",
+            variantSku: product.variants[0].sku,
             quantity: 0,
           },
         ],

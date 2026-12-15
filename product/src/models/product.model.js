@@ -4,6 +4,12 @@ const variantSchema = new mongoose.Schema({
   sku: { type: String, required: true, trim: true },
   title: { type: String, trim: true, default: "Default" },
   stock: { type: Number, min: 0, default: 0 },
+
+  // Stock release idempotency references
+  releasedReferences: {
+    type: [String],
+    default: [],
+  },
 });
 
 const productSchema = new mongoose.Schema(
