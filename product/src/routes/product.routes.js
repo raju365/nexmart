@@ -9,6 +9,7 @@ const {
   validateProductId,
   validateListQuery,
 } = require("../validators/product.validator");
+const internalOnly = require("../middlewares/internal.middleware");
 
 const sellerOnly = createAuthMiddleware(["seller"]);
 
@@ -21,6 +22,18 @@ router.post(
 );
 router.get("/", validateListQuery, controller.listProducts);
 router.get("/seller", sellerOnly, controller.listSellerProducts);
+// Internal routes - Order Service only
+router.post(
+  "/internal/reserve-stock",
+  internalOnly,
+  controller.reserveStock
+);
+
+router.post(
+  "/internal/release-stock",
+  internalOnly,
+  controller.releaseStock
+);
 router.get("/:id", validateProductId, controller.getProduct);
 router.patch(
   "/:id",
@@ -34,5 +47,6 @@ router.delete(
   validateProductId,
   controller.deleteProduct,
 );
+
 
 module.exports = router;

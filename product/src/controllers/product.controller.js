@@ -280,7 +280,201 @@ const deleteProduct = async (req, res) => {
     return res.status(500).json({ message: "Internal server error" });
   }
 };
+// Reserve stock for Order Service
+const reserveStock = async (req, res) => {
+  const reservedItems = [];
 
+  try {
+    const { lines } = req.body;
+
+    if (!Array.isArray(lines) || lines.length === 0) {
+      return res.status(400).json({
+        message: "Order lines are required",
+      });
+    }
+
+    for (const line of lines) {
+      const { productId, variantSku, quantity } = line;
+
+      if (
+        !mongoose.isValidObjectId(productId) ||
+        typeof variantSku !== "string" ||
+        !variantSku.trim() ||
+        !Number.isInteger(quantity) ||
+        quantity < 1
+      ) {
+        throw Object.assign(new Error("Invalid order line"), {
+          statusCode: 400,
+        });
+      }
+
+      // Atomically reserve stock to prevent overselling
+      const product = await productModel.findOneAndUpdate(
+        {
+          _id: productId,
+          status: "active",
+          variants: {
+            $elemMatch: {
+              sku: variantSku,
+              stock: { $gte: quantity },
+            },
+          },
+        },
+        {
+          $inc: { "variants.$.stock": -quantity },
+        },
+        { returnDocument: "after" },
+      );
+
+      if (!product) {
+        const existingProduct = await productModel.findById(productId);
+
+        if (!existingProduct || existingProduct.status !== "active") {
+          throw Object.assign(new Error("Product not available"), {
+            statusCode: 404,
+          });
+        }
+
+        const variant = existingProduct.variants.find(
+          (v) => v.sku === variantSku,
+        );
+
+        if (!variant) {
+          throw Object.assign(new Error("Product variant not found"), {
+            statusCode: 404,
+          });
+        }
+
+        throw Object.assign(new Error("Insufficient stock"), {
+          statusCode: 409,
+        });
+      }
+
+      const variant = product.variants.find(
+        (v) => v.sku === variantSku,
+      );
+
+      reservedItems.push({
+        productId: product._id.toString(),
+        variantSku: variant.sku,
+        variantTitle: variant.title,
+        title: product.title,
+        image: product.images?.[0] || null,
+        quantity,
+        price: product.price,
+        seller: product.seller.toString(),
+      });
+
+      // Invalidate product and seller cache
+      await cache.del(
+        productKey(product._id),
+        sellerKey(product.seller),
+      );
+    }
+
+    return res.status(200).json({
+      message: "Stock reserved successfully",
+      items: reservedItems,
+    });
+  } catch (err) {
+    console.error("Error in reserveStock:", err);
+
+    // If any line fails, release previously reserved stock
+    for (const item of reservedItems) {
+      try {
+        await productModel.findOneAndUpdate(
+          {
+            _id: item.productId,
+            "variants.sku": item.variantSku,
+          },
+          {
+            $inc: {
+              "variants.$.stock": item.quantity,
+            },
+          },
+          { returnDocument: "after" },
+        );
+      } catch (rollbackError) {
+        console.error("Stock rollback failed:", rollbackError);
+      }
+    }
+
+    const statusCode = err.statusCode || 500;
+
+    return res.status(statusCode).json({
+      message:
+        statusCode === 500
+          ? "Internal server error"
+          : err.message,
+    });
+  }
+};
+
+
+// Release stock for cancelled/failed orders
+const releaseStock = async (req, res) => {
+  try {
+    const { lines } = req.body;
+
+    if (!Array.isArray(lines) || lines.length === 0) {
+      return res.status(400).json({
+        message: "Order lines are required",
+      });
+    }
+
+    for (const line of lines) {
+      const { productId, variantSku, quantity } = line;
+
+      if (
+        !mongoose.isValidObjectId(productId) ||
+        typeof variantSku !== "string" ||
+        !variantSku.trim() ||
+        !Number.isInteger(quantity) ||
+        quantity < 1
+      ) {
+        return res.status(400).json({
+          message: "Invalid order line",
+        });
+      }
+
+      const product = await productModel.findOneAndUpdate(
+        {
+          _id: productId,
+          "variants.sku": variantSku,
+        },
+        {
+          $inc: {
+            "variants.$.stock": quantity,
+          },
+        },
+        { returnDocument: "after" },
+      );
+
+      if (!product) {
+        return res.status(404).json({
+          message: "Product or variant not found",
+          productId,
+          variantSku,
+        });
+      }
+
+      await cache.del(
+        productKey(product._id),
+        sellerKey(product.seller),
+      );
+    }
+
+    return res.status(200).json({
+      message: "Stock released successfully",
+    });
+  } catch (err) {
+    console.error("Error in releaseStock:", err);
+
+    return res.status(500).json({
+      message: "Internal server error",
+    });
+  }
+};
 module.exports = {
   createProduct,
   listProducts,
@@ -288,4 +482,6 @@ module.exports = {
   listSellerProducts,
   updateProduct,
   deleteProduct,
+  reserveStock,
+  releaseStock,
 };

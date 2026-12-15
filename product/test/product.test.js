@@ -10,7 +10,7 @@ jest.mock("../src/services/imagekit.service", () => ({
 }));
 
 process.env.JWT_SECRET = "test-secret-key";
-
+process.env.INTERNAL_API_KEY = "test-internal-api-key";
 const app = require("../src/app");
 const productModel = require("../src/models/product.model");
 const redis = require("../src/db/redis");
@@ -712,5 +712,152 @@ describe("auth middleware", () => {
 
     expect(res.status).toBe(403);
     expect(res.body.message).toBe("Forbidden: insufficient role");
+  });
+});
+describe("POST /api/products/internal/reserve-stock", () => {
+  it("reserves stock successfully", async () => {
+    const product = await seed(newId(), {
+      variants: [{ sku: "TEST-SKU", title: "Default", stock: 25 }],
+    });
+
+    const res = await request(app)
+      .post(`${BASE}/internal/reserve-stock`)
+      .set("x-internal-key", process.env.INTERNAL_API_KEY)
+      .send({
+        lines: [
+          {
+            productId: product._id.toString(),
+            variantSku: "TEST-SKU",
+            quantity: 2,
+          },
+        ],
+      });
+
+    expect(res.status).toBe(200);
+    expect(res.body.message).toBe("Stock reserved successfully");
+    expect(res.body.items[0]).toMatchObject({
+      productId: product._id.toString(),
+      variantSku: "TEST-SKU",
+      quantity: 2,
+      title: "Wireless Mouse",
+    });
+
+    const updated = await productModel.findById(product._id);
+    expect(updated.variants[0].stock).toBe(23);
+  });
+
+  it("rejects missing internal key", async () => {
+    const res = await request(app)
+      .post(`${BASE}/internal/reserve-stock`)
+      .send({ lines: [] });
+
+    expect(res.status).toBe(401);
+  });
+
+  it("rejects incorrect internal key", async () => {
+    const res = await request(app)
+      .post(`${BASE}/internal/reserve-stock`)
+      .set("x-internal-key", "wrong-key")
+      .send({ lines: [] });
+
+    expect(res.status).toBe(401);
+  });
+
+  it("rejects insufficient stock", async () => {
+    const product = await seed(newId(), {
+      variants: [{ sku: "LOW-STOCK", stock: 2 }],
+    });
+
+    const res = await request(app)
+      .post(`${BASE}/internal/reserve-stock`)
+      .set("x-internal-key", process.env.INTERNAL_API_KEY)
+      .send({
+        lines: [
+          {
+            productId: product._id.toString(),
+            variantSku: "LOW-STOCK",
+            quantity: 5,
+          },
+        ],
+      });
+
+    expect(res.status).toBe(409);
+
+    const updated = await productModel.findById(product._id);
+    expect(updated.variants[0].stock).toBe(2);
+  });
+
+  it("rejects invalid quantity", async () => {
+    const product = await seed(newId());
+
+    const res = await request(app)
+      .post(`${BASE}/internal/reserve-stock`)
+      .set("x-internal-key", process.env.INTERNAL_API_KEY)
+      .send({
+        lines: [
+          {
+            productId: product._id.toString(),
+            variantSku: "SKU-T1",
+            quantity: -2,
+          },
+        ],
+      });
+
+    expect(res.status).toBe(400);
+  });
+});
+
+
+describe("POST /api/products/internal/release-stock", () => {
+  it("releases reserved stock successfully", async () => {
+    const product = await seed(newId(), {
+      variants: [{ sku: "RELEASE-SKU", stock: 10 }],
+    });
+
+    const res = await request(app)
+      .post(`${BASE}/internal/release-stock`)
+      .set("x-internal-key", process.env.INTERNAL_API_KEY)
+      .send({
+        lines: [
+          {
+            productId: product._id.toString(),
+            variantSku: "RELEASE-SKU",
+            quantity: 3,
+          },
+        ],
+      });
+
+    expect(res.status).toBe(200);
+    expect(res.body.message).toBe("Stock released successfully");
+
+    const updated = await productModel.findById(product._id);
+    expect(updated.variants[0].stock).toBe(13);
+  });
+
+  it("rejects missing internal key", async () => {
+    const res = await request(app)
+      .post(`${BASE}/internal/release-stock`)
+      .send({ lines: [] });
+
+    expect(res.status).toBe(401);
+  });
+
+  it("rejects invalid quantity", async () => {
+    const product = await seed(newId());
+
+    const res = await request(app)
+      .post(`${BASE}/internal/release-stock`)
+      .set("x-internal-key", process.env.INTERNAL_API_KEY)
+      .send({
+        lines: [
+          {
+            productId: product._id.toString(),
+            variantSku: "SKU-T1",
+            quantity: 0,
+          },
+        ],
+      });
+
+    expect(res.status).toBe(400);
   });
 });
