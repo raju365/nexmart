@@ -3,7 +3,7 @@ const jwt = require("jsonwebtoken");
 const { parseCookie } = require("cookie");
 const agent = require("../agent/agent");
 
-// Gemini kabhi string, kabhi parts ka array deta hai
+
 const textOf = (content) =>
   typeof content === "string"
     ? content
@@ -44,7 +44,8 @@ async function initSocketServer(httpServer) {
           message: "Please wait for the reply.",
         });
       }
-
+      
+      console.log("User message:", data);
       busy = true;
       try {
         const agentResponse = await agent.invoke(
@@ -58,6 +59,7 @@ async function initSocketServer(httpServer) {
 
         const last = agentResponse.messages[agentResponse.messages.length - 1];
         socket.emit("ai-message", textOf(last.content));
+        console.log("AI reply:", textOf(last.content));
       } catch (error) {
         console.error("AI Agent Error:", error.message);
         socket.emit("ai-error", {

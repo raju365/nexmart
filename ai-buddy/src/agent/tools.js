@@ -13,7 +13,7 @@ const searchProduct = tool(
       timeout: 8000,
     });
 
-    // model ko sirf kaam ki cheezein do
+   
     const products = (response.data.products || []).map((p) => ({
       productId: p._id,
       title: p.title,

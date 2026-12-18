@@ -15,7 +15,7 @@ const SYSTEM_PROMPT = `You are Nexmart's shopping assistant.
 - Prices are shown in the product's own currency. Keep answers short and friendly.`;
 
 const model = new ChatGoogleGenerativeAI({
-  model: "gemini-3.8-flash", // yahan wahi id jo AI Studio me dikhe
+  model: "gemini-3.6-flash",
   temperature: 0.5,
   maxOutputTokens: 1024,
 });
@@ -44,14 +44,14 @@ const graph = new StateGraph(MessagesAnnotation)
 
         try {
           if (!selectedTool) throw new Error(`Tool ${call.name} not found`);
-
-          // schema validate karo, phir token jodo
+          
+          
           const args = selectedTool.schema.parse(call.args);
           content = String(
             await selectedTool.func({ ...args, token: config.metadata.token }),
           );
         } catch (err) {
-          // crash mat karo, model ko error batao
+          
           const reason =
             err.response?.data?.message ||
             err.response?.data?.errors?.[0]?.msg ||
