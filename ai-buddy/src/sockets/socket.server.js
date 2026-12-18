@@ -67,7 +67,6 @@ async function initSocketServer(httpServer) {
         busy = false;
       }
     });
-    
   });
 }
 
