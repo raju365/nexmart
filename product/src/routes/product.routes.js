@@ -21,6 +21,7 @@ router.post(
   controller.createProduct,
 );
 router.get("/", validateListQuery, controller.listProducts);
+router.get("/:id", validateProductId, controller.getProduct);
 router.get("/seller", sellerOnly, controller.listSellerProducts);
 // Internal routes - Order Service only
 router.post(
@@ -34,7 +35,6 @@ router.post(
   internalOnly,
   controller.releaseStock
 );
-router.get("/:id", validateProductId, controller.getProduct);
 router.patch(
   "/:id",
   sellerOnly,
