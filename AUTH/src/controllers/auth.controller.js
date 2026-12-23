@@ -2,6 +2,7 @@ const userModel = require("../models/user.model");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const redis = require("../db/redis");
+const { publishToQueue } = require("../broker/broker");
 
 const makeRegisterHandler = (role) => async (req, res) => {
   try {
@@ -27,7 +28,15 @@ const makeRegisterHandler = (role) => async (req, res) => {
       email,
       password: hash,
       fullName: { firstName, lastName },
-      role, // body se nahi, sirf handler se aata hai
+      role,
+    });
+    // publish user create to rabbitmq
+    await publishToQueue("AUTH_NOTIFICATION.USER_CREATED", {
+      id: user._id,
+      username: user.username,
+      email: user.email,
+      fullName: { firstName, lastName },
+
     });
 
     const token = jwt.sign(
@@ -171,4 +180,10 @@ const getCurrentUser = async (req, res) => {
     return res.status(500).json({ message: "Internal server error" });
   }
 };
-module.exports = { registerUser, registerSeller, loginUser, logoutUser, getCurrentUser };
+module.exports = {
+  registerUser,
+  registerSeller,
+  loginUser,
+  logoutUser,
+  getCurrentUser,
+};

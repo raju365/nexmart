@@ -1,6 +1,7 @@
 const axios = require("axios");
 const Razorpay = require("razorpay");
 const paymentModel = require("../models/payment.model");
+const { publishToQueue } = require("../broker/broker.js");
 
 const razorpay = new Razorpay({
   key_id: process.env.RAZORPAY_KEY_ID,
@@ -173,13 +174,27 @@ async function verifyPayment(req, res) {
     payment.status = "COMPLETED";
     await payment.save();
 
+    await publishToQueue("PAYMENT_NOTIFICATION.PAYMENT_COMPLETED", {
+      email: req.user.email,
+      orderId: payment.order,
+      paymentId: payment.razorpay_payment_id,
+      amount: payment.price.amount / 100,
+      currency: payment.price.currency,
+      fullName: req.user.fullName
+    });
+
     res.status(200).json({
       message: "Payment verified successfully",
       payment,
     });
-    
   } catch (err) {
     console.error("Payment verification error:", err);
+    await publishToQueue("PAYMENT_NOTIFICATION.PAYMENT_FAILED", {
+      email: req.user.email,
+      paymentId: razorpay_payment_id,
+      orderId: razorpay_order_id,
+      fullName: req.user.fullName
+    });
     return res.status(500).json({
       message: "Internal server error",
     });
