@@ -13,6 +13,7 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "amqplib": "^2.4.4",
     "axios": "^1.22.0",
     "cookie-parser": "^1.4.7",
     "dotenv": "^18.0.10",

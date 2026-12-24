@@ -16,6 +16,36 @@ module.exports = function () {
       emailHTMLTemplate,
     );
   });
+  subscribeToQueue("PRODUCT_NOTIFICATION.PRODUCT_CREATED", async (data) => {
+    const emailHTMLTemplate = `
+    <h1>New product Available!</h1>
+    <p>Dear ${data.fullName.firstName + " " + (data.fullName.lastName || "")},is launched.</p>
+    <p>Check it out and enjoy exclusive launch offers! </p>
+    <p>Best regards,</br> the Team </p>
+    `;
+    await sendEmail(
+      data.email,
+      "New Product Launched",
+      "Check out our latest product!",
+      emailHTMLTemplate,
+    );
+  });
+  subscribeToQueue("PAYMENT_NOTIFICATION.PAYMENT_INITIATED", async (data) => {
+    const emailHTMLTemplate = `
+    <h1>Payment Initiated</h1>
+    <p>Dear ${data.fullName.firstName + " " + (data.fullName.lastName || "")},</p>
+    <p>Your payment of ${data.currency} ${data.amount} for the order ID ${data.orderId} </p>
+    <p>We will notify you once the payment is completed. </p>
+    <p>Best regards,</br> the Team </p>
+    `;
+    await sendEmail(
+      data.email,
+      "Payment Initiated",
+      "Your payment is being processed",
+      emailHTMLTemplate,
+    );
+  });
+
   subscribeToQueue("PAYMENT_NOTIFICATION.PAYMENT_COMPLETED", async (data) => {
     const emailHTMLTemplate = `
     <h1>Payment Successful!</h1>

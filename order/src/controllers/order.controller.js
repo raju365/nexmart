@@ -7,6 +7,7 @@ const { publish } = require("../events/events");
 const { calculatePricing, round2 } = require("../utils/pricing");
 const crypto = require("crypto");
 const CANCELLABLE = ["pending", "paid"];
+const { publishToQueue } = require("../broker/broker");
 
 const getToken = (req) =>
   req.cookies?.token || req.headers?.authorization?.split(" ")[1];
@@ -174,6 +175,7 @@ const createOrder = async (req, res) => {
       total: order.pricing.total,
       currency: order.currency,
     });
+    await publishToQueue("ORDER_SELLER_DASHBOARD.ORDER_CREATED", order);
 
     return res.status(201).json({
       message: "Order placed successfully",

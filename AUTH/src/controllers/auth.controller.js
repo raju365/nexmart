@@ -30,14 +30,17 @@ const makeRegisterHandler = (role) => async (req, res) => {
       fullName: { firstName, lastName },
       role,
     });
-    // publish user create to rabbitmq
-    await publishToQueue("AUTH_NOTIFICATION.USER_CREATED", {
-      id: user._id,
-      username: user.username,
-      email: user.email,
-      fullName: { firstName, lastName },
 
-    });
+    // publish user create to rabbitmq
+    await Promise.all([
+      publishToQueue("AUTH_NOTIFICATION.USER_CREATED", {
+        id: user._id,
+        username: user.username,
+        email: user.email,
+        fullName: { firstName, lastName },
+      }),
+      publishToQueue("AUTH_SELLER_DASHBOARD.USER_CREATED", user),
+    ]);
 
     const token = jwt.sign(
       {

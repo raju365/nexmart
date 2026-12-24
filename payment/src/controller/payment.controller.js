@@ -105,9 +105,17 @@ async function createPayment(req, res) {
       gateway: "razorpay",
     });
 
+    await publishToQueue("PAYMENT_SELLER_DASHBOARD.PAYMENT_CREATED", payment);
+    await publishToQueue("PAYMENT_NOTIFICATION.PAYMENT_INITIATED", {
+      email: req.user.email,
+      orderId: razorpayOrderId,
+      amount: price.amount / 100,
+      currency: price.currency,
+      username:req.user.username,
+    });
+
     return res.status(201).json({
       message: "Payment created successfully",
-
       payment: {
         id: payment._id,
         order: payment.order,
@@ -180,8 +188,9 @@ async function verifyPayment(req, res) {
       paymentId: payment.razorpay_payment_id,
       amount: payment.price.amount / 100,
       currency: payment.price.currency,
-      fullName: req.user.fullName
+      fullName: req.user.fullName,
     });
+    await publishToQueue("PAYMENT_SELLER_DASHBOARD.PAYMENT_UPDATE", payment);
 
     res.status(200).json({
       message: "Payment verified successfully",
@@ -193,7 +202,7 @@ async function verifyPayment(req, res) {
       email: req.user.email,
       paymentId: razorpay_payment_id,
       orderId: razorpay_order_id,
-      fullName: req.user.fullName
+      fullName: req.user.fullName,
     });
     return res.status(500).json({
       message: "Internal server error",

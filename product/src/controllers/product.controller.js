@@ -4,6 +4,7 @@ const productModel = require("../models/product.model");
 const { publish } = require("../events/events");
 const cache = require("../utils/cache");
 const { uploadImage, deleteImages } = require("../services/imagekit.service");
+const { publishToQueue } = require("../broker/broker");
 
 const LOW_STOCK_LIMIT = 5;
 const OBJECT_ID = /^[a-f\d]{24}$/i;
@@ -129,6 +130,12 @@ const createProduct = async (req, res) => {
       title: product.title,
     });
 
+    await publishToQueue("PRODUCT_SELLER_DASHBOARD.PRODUCT_CREATED", product);
+    await publishToQueue("PRODUCT_NOTIFICATION.PRODUCT_CREATED", {
+      email: req.user.email,
+      productId: product._id,
+      sellerId: seller,
+    });
     return res
       .status(201)
       .json({ message: "Product created successfully", product });
